@@ -1,0 +1,72 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: LectureVOD backend - HTTP API and Lambda functions (tags applied at stack level)
+
+Parameters:
+    JobQueue:
+        Type: String
+        Default: lecturevod-queue
+    JobDefinition:
+        Type: String
+        Default: lecturevod-transcode
+
+Globals:
+    Function:
+        Runtime: python3.12
+        Timeout: 30
+        MemorySize: 256
+        Environment:
+            Variables:
+                RAW_BUCKET: !Sub lecturevod-${AWS::AccountId}-raw
+                HLS_BUCKET: !Sub lecturevod-${AWS::AccountId}-hls
+                VIDEOS_TABLE: LectureVOD-Videos
+                JOB_QUEUE: !Ref JobQueue
+                JOB_DEFINITION: !Ref JobDefinition
+
+Resources:
+    Api:
+        Type: AWS::Serverless::HttpApi
+        Properties:
+            CorsConfiguration:
+                AllowOrigins: ["*"]
+                AllowMethods: [GET, POST, OPTIONS]
+                AllowHeaders: ["*"]
+
+    CreateVideoFunction:
+        Type: AWS::Serverless::Function
+        Properties:
+            CodeUri: ../lambda/create_video/
+            Handler: app.handler
+            Role: !Sub arn:aws:iam::${AWS::AccountId}:role/LabRole
+            Events:
+                CreateVideo:
+                    Type: HttpApi
+                    Properties:
+                        ApiId: !Ref Api
+                        Path: /videos
+                        Method: POST
+
+    SubmitJobFunction:
+        Type: AWS::Serverless::Function
+        Properties:
+            CodeUri: ../lambda/submit_job/
+            Handler: app.handler
+            Timeout: 60
+            Role: !Sub arn:aws:iam::${AWS::AccountId}:role/LabRole
+
+    # Cho phep S3 bucket raw goi SubmitJobFunction.
+    # Cau hinh notification tren bucket duoc bat bang infra/enable-s3-trigger.sh
+    SubmitJobPermission:
+        Type: AWS::Lambda::Permission
+        Properties:
+            FunctionName: !Ref SubmitJobFunction
+            Action: lambda:InvokeFunction
+            Principal: s3.amazonaws.com
+            SourceAccount: !Ref AWS::AccountId
+            SourceArn: !Sub arn:aws:s3:::lecturevod-${AWS::AccountId}-raw
+
+Outputs:
+    ApiUrl:
+        Value: !Sub https://${Api}.execute-api.${AWS::Region}.amazonaws.com
+    SubmitJobFunctionArn:
+        Value: !GetAtt SubmitJobFunction.Arn

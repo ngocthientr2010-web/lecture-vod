@@ -3,3 +3,6 @@
 
 # VS Code workspace settings
 .vscode/
+
+.aws-sam/
+*.mp4
