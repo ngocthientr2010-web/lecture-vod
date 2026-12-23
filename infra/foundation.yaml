@@ -2,110 +2,117 @@ AWSTemplateFormatVersion: "2010-09-09"
 Description: LectureVOD foundation - S3 buckets and DynamoDB tables (Project tags are applied at stack level)
 
 Resources:
-  # Video goc do giang vien upload (private, tu dong xoa sau 7 ngay de tiet kiem chi phi)
-  RawBucket:
-    Type: AWS::S3::Bucket
-    Properties:
-      BucketName: !Sub lecturevod-${AWS::AccountId}-raw
-      PublicAccessBlockConfiguration:
-        BlockPublicAcls: true
-        BlockPublicPolicy: true
-        IgnorePublicAcls: true
-        RestrictPublicBuckets: true
-      LifecycleConfiguration:
-        Rules:
-          - Id: expire-raw-7d
-            Status: Enabled
-            ExpirationInDays: 7
-      CorsConfiguration:
-        CorsRules:
-          - AllowedMethods: [PUT, POST, GET, HEAD]
-            AllowedOrigins: ["*"]
-            AllowedHeaders: ["*"]
-            ExposedHeaders: [ETag]
-            MaxAge: 3000
+    # Video goc do giang vien upload (private, tu dong xoa sau 7 ngay de tiet kiem chi phi)
+    RawBucket:
+        Type: AWS::S3::Bucket
+        Properties:
+            BucketName: !Sub lecturevod-${AWS::AccountId}-raw
+            PublicAccessBlockConfiguration:
+                BlockPublicAcls: true
+                BlockPublicPolicy: true
+                IgnorePublicAcls: true
+                RestrictPublicBuckets: true
+            LifecycleConfiguration:
+                Rules:
+                    - Id: expire-raw-7d
+                      Status: Enabled
+                      ExpirationInDays: 7
+            CorsConfiguration:
+                CorsRules:
+                    - AllowedMethods: [PUT, POST, GET, HEAD]
+                      AllowedOrigins: ["*"]
+                      AllowedHeaders: ["*"]
+                      ExposedHeaders: [ETag]
+                      MaxAge: 3000
 
-  # HLS output (private, truy cap qua presigned URL)
-  HlsBucket:
-    Type: AWS::S3::Bucket
-    Properties:
-      BucketName: !Sub lecturevod-${AWS::AccountId}-hls
-      PublicAccessBlockConfiguration:
-        BlockPublicAcls: true
-        BlockPublicPolicy: true
-        IgnorePublicAcls: true
-        RestrictPublicBuckets: true
-      CorsConfiguration:
-        CorsRules:
-          - AllowedMethods: [GET, HEAD]
-            AllowedOrigins: ["*"]
-            AllowedHeaders: ["*"]
-            MaxAge: 3000
+    # HLS output (private, truy cap qua presigned URL)
+    HlsBucket:
+        Type: AWS::S3::Bucket
+        Properties:
+            BucketName: !Sub lecturevod-${AWS::AccountId}-hls
+            PublicAccessBlockConfiguration:
+                BlockPublicAcls: true
+                BlockPublicPolicy: true
+                IgnorePublicAcls: true
+                RestrictPublicBuckets: true
+            CorsConfiguration:
+                CorsRules:
+                    - AllowedMethods: [GET, HEAD]
+                      AllowedOrigins: ["*"]
+                      AllowedHeaders: ["*"]
+                      MaxAge: 3000
 
-  # Web player tinh (chi chua HTML/JS, khong co du lieu nhay cam)
-  WebBucket:
-    Type: AWS::S3::Bucket
-    Properties:
-      BucketName: !Sub lecturevod-${AWS::AccountId}-web
-      WebsiteConfiguration:
-        IndexDocument: index.html
-      PublicAccessBlockConfiguration:
-        BlockPublicAcls: true
-        IgnorePublicAcls: true
-        BlockPublicPolicy: false
-        RestrictPublicBuckets: false
+    # Web player tinh (chi chua HTML/JS, khong co du lieu nhay cam)
+    WebBucket:
+        Type: AWS::S3::Bucket
+        Properties:
+            BucketName: !Sub lecturevod-${AWS::AccountId}-web
+            WebsiteConfiguration:
+                IndexDocument: index.html
+            PublicAccessBlockConfiguration:
+                BlockPublicAcls: true
+                IgnorePublicAcls: true
+                BlockPublicPolicy: false
+                RestrictPublicBuckets: false
 
-  WebBucketPolicy:
-    Type: AWS::S3::BucketPolicy
-    Properties:
-      Bucket: !Ref WebBucket
-      PolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Sid: PublicReadStaticSite
-            Effect: Allow
-            Principal: "*"
-            Action: s3:GetObject
-            Resource: !Sub "${WebBucket.Arn}/*"
+    WebBucketPolicy:
+        Type: AWS::S3::BucketPolicy
+        Properties:
+            Bucket: !Ref WebBucket
+            PolicyDocument:
+                Version: "2012-10-17"
+                Statement:
+                    - Sid: PublicReadStaticSite
+                      Effect: Allow
+                      Principal: "*"
+                      Action: s3:GetObject
+                      Resource: !Sub "${WebBucket.Arn}/*"
 
-  VideosTable:
-    Type: AWS::DynamoDB::Table
-    Properties:
-      TableName: LectureVOD-Videos
-      BillingMode: PAY_PER_REQUEST
-      AttributeDefinitions:
-        - AttributeName: videoId
-          AttributeType: S
-      KeySchema:
-        - AttributeName: videoId
-          KeyType: HASH
+    VideosTable:
+        Type: AWS::DynamoDB::Table
+        Properties:
+            TableName: LectureVOD-Videos
+            BillingMode: PAY_PER_REQUEST
+            AttributeDefinitions:
+                - AttributeName: videoId
+                  AttributeType: S
+            KeySchema:
+                - AttributeName: videoId
+                  KeyType: HASH
 
-  ViewStatsTable:
-    Type: AWS::DynamoDB::Table
-    Properties:
-      TableName: LectureVOD-ViewStats
-      BillingMode: PAY_PER_REQUEST
-      AttributeDefinitions:
-        - AttributeName: videoId
-          AttributeType: S
-        - AttributeName: date
-          AttributeType: S
-      KeySchema:
-        - AttributeName: videoId
-          KeyType: HASH
-        - AttributeName: date
-          KeyType: RANGE
+    ViewStatsTable:
+        Type: AWS::DynamoDB::Table
+        Properties:
+            TableName: LectureVOD-ViewStats
+            BillingMode: PAY_PER_REQUEST
+            AttributeDefinitions:
+                - AttributeName: videoId
+                  AttributeType: S
+                - AttributeName: date
+                  AttributeType: S
+            KeySchema:
+                - AttributeName: videoId
+                  KeyType: HASH
+                - AttributeName: date
+                  KeyType: RANGE
+
+    TranscoderRepo:
+        Type: AWS::ECR::Repository
+        Properties:
+            RepositoryName: lecturevod-transcoder
 
 Outputs:
-  RawBucketName:
-    Value: !Ref RawBucket
-  HlsBucketName:
-    Value: !Ref HlsBucket
-  WebBucketName:
-    Value: !Ref WebBucket
-  WebsiteURL:
-    Value: !GetAtt WebBucket.WebsiteURL
-  VideosTableName:
-    Value: !Ref VideosTable
-  ViewStatsTableName:
-    Value: !Ref ViewStatsTable
+    RawBucketName:
+        Value: !Ref RawBucket
+    HlsBucketName:
+        Value: !Ref HlsBucket
+    WebBucketName:
+        Value: !Ref WebBucket
+    WebsiteURL:
+        Value: !GetAtt WebBucket.WebsiteURL
+    VideosTableName:
+        Value: !Ref VideosTable
+    ViewStatsTableName:
+        Value: !Ref ViewStatsTable
+    TranscoderRepoUri:
+        Value: !GetAtt TranscoderRepo.RepositoryUri

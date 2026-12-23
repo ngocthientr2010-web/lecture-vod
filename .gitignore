@@ -1,0 +1,5 @@
+# Prettier configuration
+.prettierrc.json
+
+# VS Code workspace settings
+.vscode/
