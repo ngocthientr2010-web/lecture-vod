@@ -45,7 +45,16 @@ def probe(path):
     return int(info["streams"][0]["height"]), float(info["format"]["duration"])
 
 
-def transcode(height):
+def has_audio(path):
+    """True neu file co it nhat mot track am thanh."""
+    out = subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "a",
+        "-show_entries", "stream=index", "-of", "csv=p=0", path,
+    ])
+    return bool(out.strip())
+
+
+def transcode(height, with_audio):
     ladder = [r for r in LADDER if r[0] <= height] or [LADDER[0]]
     n = len(ladder)
     split = "".join(f"[s{i}]" for i in range(n))
@@ -53,12 +62,19 @@ def transcode(height):
     cmd = ["ffmpeg", "-y", "-i", SRC,
            "-filter_complex", f"[0:v]split={n}{split};{scales}"]
     for i in range(n):
-        cmd += ["-map", f"[v{i}]", "-map", "0:a:0"]
-    cmd += ["-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", "-b:a", "128k",
+        cmd += ["-map", f"[v{i}]"]
+        if with_audio:
+            cmd += ["-map", "0:a:0"]
+    cmd += ["-c:v", "libx264", "-preset", "veryfast",
             "-force_key_frames", "expr:gte(t,n_forced*6)"]
+    if with_audio:
+        cmd += ["-c:a", "aac", "-b:a", "128k"]
     for i, (_, br) in enumerate(ladder):
         cmd += [f"-b:v:{i}", br]
-    var_map = " ".join(f"v:{i},a:{i},name:{h}p" for i, (h, _) in enumerate(ladder))
+    if with_audio:
+        var_map = " ".join(f"v:{i},a:{i},name:{h}p" for i, (h, _) in enumerate(ladder))
+    else:
+        var_map = " ".join(f"v:{i},name:{h}p" for i, (h, _) in enumerate(ladder))
     cmd += ["-f", "hls", "-hls_time", "6", "-hls_playlist_type", "vod",
             "-hls_flags", "independent_segments",
             "-hls_segment_filename", os.path.join(OUT, "%v", "seg_%03d.ts"),
@@ -102,7 +118,9 @@ def main():
     print(f"Downloading s3://{RAW_BUCKET}/{RAW_KEY}", flush=True)
     s3.download_file(RAW_BUCKET, RAW_KEY, SRC)
     height, duration = probe(SRC)
-    renditions = transcode(height)
+    with_audio = has_audio(SRC)
+    print(f"Video cao {height}px, co am thanh: {with_audio}", flush=True)
+    renditions = transcode(height, with_audio)
     upload()
     update("READY", duration=Decimal(str(round(duration, 2))),
            renditions=renditions, hlsPrefix=f"{VIDEO_ID}/")
