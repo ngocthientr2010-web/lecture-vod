@@ -9,6 +9,10 @@ Parameters:
     JobDefinition:
         Type: String
         Default: lecturevod-transcode
+    UrlTtlSeconds:
+        Type: Number
+        Default: 900
+        Description: Thoi han (giay) cua presigned URL cho segment HLS
 
 Globals:
     Function:
@@ -20,6 +24,8 @@ Globals:
                 RAW_BUCKET: !Sub lecturevod-${AWS::AccountId}-raw
                 HLS_BUCKET: !Sub lecturevod-${AWS::AccountId}-hls
                 VIDEOS_TABLE: LectureVOD-Videos
+                VIEWSTATS_TABLE: LectureVOD-ViewStats
+                URL_TTL: !Ref UrlTtlSeconds
                 JOB_QUEUE: !Ref JobQueue
                 JOB_DEFINITION: !Ref JobDefinition
 
@@ -53,6 +59,66 @@ Resources:
             Handler: app.handler
             Timeout: 60
             Role: !Sub arn:aws:iam::${AWS::AccountId}:role/LabRole
+
+    ListVideosFunction:
+        Type: AWS::Serverless::Function
+        Properties:
+            CodeUri: ../lambda/list_videos/
+            Handler: app.handler
+            Role: !Sub arn:aws:iam::${AWS::AccountId}:role/LabRole
+            Events:
+                ListVideos:
+                    Type: HttpApi
+                    Properties:
+                        ApiId: !Ref Api
+                        Path: /videos
+                        Method: GET
+                GetVideo:
+                    Type: HttpApi
+                    Properties:
+                        ApiId: !Ref Api
+                        Path: /videos/{id}
+                        Method: GET
+
+    GetPlaylistFunction:
+        Type: AWS::Serverless::Function
+        Properties:
+            CodeUri: ../lambda/get_playlist/
+            Handler: app.handler
+            Role: !Sub arn:aws:iam::${AWS::AccountId}:role/LabRole
+            Events:
+                MasterPlaylist:
+                    Type: HttpApi
+                    Properties:
+                        ApiId: !Ref Api
+                        Path: /videos/{id}/master.m3u8
+                        Method: GET
+                MediaPlaylist:
+                    Type: HttpApi
+                    Properties:
+                        ApiId: !Ref Api
+                        Path: /videos/{id}/{rendition}/index.m3u8
+                        Method: GET
+
+    ViewsFunction:
+        Type: AWS::Serverless::Function
+        Properties:
+            CodeUri: ../lambda/views/
+            Handler: app.handler
+            Role: !Sub arn:aws:iam::${AWS::AccountId}:role/LabRole
+            Events:
+                RecordView:
+                    Type: HttpApi
+                    Properties:
+                        ApiId: !Ref Api
+                        Path: /videos/{id}/view
+                        Method: POST
+                GetStats:
+                    Type: HttpApi
+                    Properties:
+                        ApiId: !Ref Api
+                        Path: /videos/{id}/stats
+                        Method: GET
 
     # Cho phep S3 bucket raw goi SubmitJobFunction.
     # Cau hinh notification tren bucket duoc bat bang infra/enable-s3-trigger.sh
