@@ -6,3 +6,5 @@
 
 .aws-sam/
 *.mp4
+
+web/config.js

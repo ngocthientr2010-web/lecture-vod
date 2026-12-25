@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lecture Video-on-Demand</title>
+<style>
+  :root { --bg:#f4f6f9; --card:#fff; --text:#1c2430; --muted:#64707d; --accent:#1a56db; --line:#dde3ea; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
+  header { background:#1a237e; color:#fff; padding:14px 24px; display:flex; justify-content:space-between; align-items:center; }
+  header h1 { margin:0; font-size:20px; }
+  main { display:grid; grid-template-columns: 2fr 1fr; gap:20px; padding:20px 24px; max-width:1300px; margin:0 auto; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:20px; }
+  h2 { margin:0 0 12px; font-size:16px; }
+  video { width:100%; background:#000; border-radius:8px; aspect-ratio:16/9; }
+  .bar { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-top:10px; }
+  .muted { color:var(--muted); font-size:13px; }
+  .item { display:block; width:100%; text-align:left; padding:10px 12px; margin-bottom:8px; border:1px solid var(--line); border-radius:8px; background:#fff; cursor:pointer; }
+  .item:hover { border-color:var(--accent); }
+  .item .t { display:block; font-weight:600; }
+  .item .m { font-size:12px; color:var(--muted); }
+  input[type=text], input[type=file] { width:100%; padding:8px; margin-bottom:10px; border:1px solid var(--line); border-radius:6px; }
+  button.primary { background:var(--accent); color:#fff; border:0; padding:9px 16px; border-radius:6px; cursor:pointer; }
+  button.primary:disabled { opacity:.5; cursor:default; }
+  progress { width:100%; margin-top:10px; }
+  .err { color:#b42318; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Lecture Video-on-Demand</h1>
+  <span class="muted" style="color:#c5cae9">HLS · AWS Learner Lab</span>
+</header>
+
+<main>
+  <div>
+    <section>
+      <video id="video" controls playsinline></video>
+      <div class="bar">
+        <strong id="nowTitle">Chọn một video ở danh mục để xem</strong>
+        <label class="muted">Chất lượng
+          <select id="quality" disabled><option value="-1">Auto</option></select>
+        </label>
+        <span id="levelInfo" class="muted"></span>
+      </div>
+      <p id="statsBox" class="muted"></p>
+    </section>
+  </div>
+
+  <div>
+    <section>
+      <h2>Danh mục video</h2>
+      <div id="list" class="muted">Đang tải...</div>
+    </section>
+
+    <section>
+      <h2>Upload video</h2>
+      <form id="uploadForm">
+        <input type="text" id="title" placeholder="Tiêu đề bài giảng" maxlength="200" required>
+        <input type="file" id="file" accept="video/*" required>
+        <button class="primary" id="uploadBtn" type="submit">Upload</button>
+        <progress id="bar" value="0" max="100" hidden></progress>
+        <p id="uploadStatus" class="muted"></p>
+      </form>
+    </section>
+  </div>
+</main>
+
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js"></script>
+<script>
+const API = (window.API_URL || "").replace(/\/$/, "");
+const $ = (id) => document.getElementById(id);
+const video = $("video");
+let hls = null;
+let current = null;
+let viewed = false;
+let lastRefresh = 0;
+
+async function api(path, options) {
+  const res = await fetch(API + path, options);
+  if (!res.ok) {
+    let msg = "HTTP " + res.status;
+    try { msg = (await res.json()).error || msg; } catch (e) {}
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+function fmtDuration(sec) {
+  if (!sec) return "?";
+  const m = Math.floor(sec / 60), s = Math.floor(sec % 60);
+  return m + ":" + String(s).padStart(2, "0");
+}
+
+/* ---------- Danh mục ---------- */
+async function loadList() {
+  const box = $("list");
+  try {
+    const data = await api("/videos");
+    box.textContent = "";
+    if (!data.videos.length) { box.textContent = "Chưa có video nào."; return; }
+    for (const v of data.videos) {
+      const item = document.createElement("button");
+      item.className = "item";
+      const t = document.createElement("span");
+      t.className = "t";
+      t.textContent = v.title;          // textContent: tránh chèn HTML từ tiêu đề do người dùng nhập
+      const m = document.createElement("span");
+      m.className = "m";
+      m.textContent = fmtDuration(v.duration) + " · " + (v.viewCount || 0) + " lượt xem";
+      item.append(t, m);
+      item.onclick = () => play(v);
+      box.append(item);
+    }
+  } catch (e) {
+    box.textContent = "Không tải được danh mục: " + e.message;
+    box.className = "err";
+  }
+}
+
+/* ---------- Phát video ---------- */
+function destroyHls() {
+  if (hls) { hls.destroy(); hls = null; }
+  $("quality").disabled = true;
+  $("levelInfo").textContent = "";
+}
+
+function fillQuality(levels) {
+  const sel = $("quality");
+  sel.textContent = "";
+  sel.append(new Option("Auto", "-1"));
+  levels.forEach((l, i) => sel.append(new Option(l.height + "p", String(i))));
+  sel.disabled = false;
+}
+
+function showLevel(i) {
+  if (!hls || !hls.levels[i]) return;
+  const kbps = Math.round((hls.bandwidthEstimate || 0) / 1000);
+  $("levelInfo").textContent = "Đang phát " + hls.levels[i].height + "p · băng thông ước tính " + kbps + " kbps";
+}
+
+function masterUrl() {
+  return API + "/videos/" + current.videoId + "/master.m3u8";
+}
+
+function play(v) {
+  current = v;
+  viewed = false;
+  $("nowTitle").textContent = v.title;
+  destroyHls();
+
+  if (window.Hls && Hls.isSupported()) {
+    hls = new Hls();
+    hls.on(Hls.Events.MANIFEST_PARSED, (e, data) => {
+      fillQuality(data.levels);
+      video.play().catch(() => {});
+    });
+    hls.on(Hls.Events.LEVEL_SWITCHED, (e, data) => showLevel(data.level));
+    hls.on(Hls.Events.ERROR, onHlsError);
+    hls.loadSource(masterUrl());
+    hls.attachMedia(video);
+  } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+    video.src = masterUrl();       // Safari phát HLS native
+    video.play().catch(() => {});
+  } else {
+    $("levelInfo").textContent = "Trình duyệt không hỗ trợ HLS";
+  }
+  loadStats(v.videoId);
+}
+
+$("quality").addEventListener("change", (e) => {
+  if (hls) hls.currentLevel = Number(e.target.value);   // -1 = tự động theo băng thông
+});
+
+// URL segment hết hạn (403): lấy lại playlist mới rồi phát tiếp từ vị trí cũ
+function refreshPlaylists() {
+  const now = Date.now();
+  if (now - lastRefresh < 10000) return;
+  lastRefresh = now;
+  const t = video.currentTime, wasPlaying = !video.paused;
+  $("levelInfo").textContent = "URL đã hết hạn, đang làm mới...";
+  hls.loadSource(masterUrl());
+  hls.once(Hls.Events.MANIFEST_PARSED, () => {
+    video.currentTime = t;
+    if (wasPlaying) video.play().catch(() => {});
+  });
+}
+
+function onHlsError(event, data) {
+  if (data.details === Hls.ErrorDetails.FRAG_LOAD_ERROR && data.response && data.response.code === 403) {
+    refreshPlaylists();
+    return;
+  }
+  if (!data.fatal) return;
+  if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
+  else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+  else { $("levelInfo").textContent = "Lỗi phát video"; destroyHls(); }
+}
+
+/* ---------- Lượt xem ---------- */
+video.addEventListener("playing", () => {
+  if (!current || viewed) return;
+  viewed = true;
+  const id = current.videoId;
+  api("/videos/" + id + "/view", { method: "POST" })
+    .then(() => loadStats(id))
+    .catch((e) => console.warn("Không ghi được lượt xem:", e.message));
+});
+
+async function loadStats(id) {
+  try {
+    const s = await api("/videos/" + id + "/stats");
+    const days = s.daily.map((d) => d.date + ": " + d.views).join(" · ") || "chưa có";
+    $("statsBox").textContent = "Tổng lượt xem: " + s.totalViews + " · Theo ngày: " + days;
+  } catch (e) {
+    $("statsBox").textContent = "";
+  }
+}
+
+/* ---------- Upload ---------- */
+function setUpload(text, isError) {
+  const el = $("uploadStatus");
+  el.textContent = text;
+  el.className = isError ? "err" : "muted";
+}
+
+function putFile(url, file, contentType) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    xhr.setRequestHeader("Content-Type", contentType);   // phải khớp contentType đã ký trong presigned URL
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) $("bar").value = Math.round((e.loaded / e.total) * 100);
+    };
+    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300
+      ? resolve() : reject(new Error("Upload thất bại (HTTP " + xhr.status + ")")));
+    xhr.onerror = () => reject(new Error("Lỗi mạng khi upload (kiểm tra CORS của bucket raw)"));
+    xhr.send(file);
+  });
+}
+
+async function waitReady(id) {
+  for (let i = 0; i < 240; i++) {
+    const v = await api("/videos/" + id);
+    setUpload("Trạng thái: " + v.status + " ...");
+    if (v.status === "READY") return;
+    if (v.status === "FAILED") throw new Error("Chuyển mã thất bại");
+    await new Promise((r) => setTimeout(r, 5000));
+  }
+  throw new Error("Hết thời gian chờ chuyển mã");
+}
+
+$("uploadForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const title = $("title").value.trim();
+  const file = $("file").files[0];
+  if (!title || !file) return;
+  const btn = $("uploadBtn");
+  btn.disabled = true;
+  $("bar").hidden = false;
+  $("bar").value = 0;
+  try {
+    setUpload("Đang tạo bản ghi...");
+    const contentType = file.type || "video/mp4";
+    const r = await api("/videos", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title, filename: file.name, contentType }),
+    });
+    setUpload("Đang upload...");
+    await putFile(r.uploadUrl, file, contentType);
+    setUpload("Đã upload, đang chuyển mã (có thể mất vài phút)...");
+    await waitReady(r.videoId);
+    setUpload("Hoàn tất. Video đã sẵn sàng trong danh mục.");
+    $("uploadForm").reset();
+    await loadList();
+  } catch (err) {
+    setUpload("Lỗi: " + err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+/* ---------- Khởi động ---------- */
+if (!API) {
+  $("list").textContent = "Chưa cấu hình API_URL (chạy web/deploy-web.sh để tạo config.js)";
+  $("list").className = "err";
+} else {
+  loadList();
+}
+</script>
+</body>
+</html>
